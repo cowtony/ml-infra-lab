@@ -1,6 +1,13 @@
-# 本地运行 Qwen3.5 122B（MLX）
+# 本地 MLX 推理实验室
 
-这个项目使用 Apple MLX 在 Apple Silicon Mac 上运行 `Qwen3.5-122B-A10B-4bit`。
+这个项目使用 Apple MLX 在 Apple Silicon Mac 上运行本地模型。
+
+**先看 [MODELS.md](MODELS.md)**：新模型用 `qwen38`，原模型用 `qwen35`。
+在远端 `/Users/cowtony/code/ml-infra-lab` 中运行 `./model.sh list` 查看缓存，
+运行 `./model.sh test qwen38` 做一次短测。新入口只读已有权重，不自动下载。
+
+下面保留原有 `Qwen3.5-122B-A10B-4bit` 的安装与 API 使用说明；
+旧脚本仍默认使用原模型。
 
 ## 目录结构
 
