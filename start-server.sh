@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-
+# Load once and serve HTTP until Ctrl+C. Usage: ./start-server.sh [qwen38|qwen35]
 set -euo pipefail
-
 root_dir="$(cd "$(dirname "$0")" && pwd)"
-api_key_file="$root_dir/config/api-key"
-
-if [[ ! -r "$api_key_file" ]]; then
-  echo "无法读取 API Key: $api_key_file" >&2
+source "$root_dir/scripts/model-runtime.sh"
+[[ $# -le 1 ]] || { echo 'Usage: ./start-server.sh [MODEL]' >&2; exit 2; }
+prepare_model "${1:-qwen38}" server 256
+host="${LLM_HOST:-127.0.0.1}"
+port="${LLM_PORT:-8080}"
+if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+  echo 'LLM_PORT must be an integer between 1 and 65535.' >&2
+  exit 2
+fi
+if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Port $port is occupied. No additional model was loaded." >&2
   exit 1
 fi
-
-export HF_HOME="${HF_HOME:-$root_dir/models/huggingface}"
-api_key="$(tr -d '\r\n' < "$api_key_file")"
-model="${LLM_MODEL:-mlx-community/Qwen3.5-122B-A10B-4bit}"
-host="${LLM_HOST:-0.0.0.0}"
-port="${LLM_PORT:-8080}"
-max_num_seqs="${LLM_MAX_NUM_SEQS:-2}"
-
-echo "模型: $model"
-echo "API 将监听: http://$host:$port"
-echo "本机访问地址: http://127.0.0.1:$port"
-echo "局域网访问地址: http://Mus-MacBook-Pro.local:$port"
-echo "按 Ctrl+C 停止服务并释放模型内存。"
-
-exec "$HOME/.local/bin/mlx_vlm.server" \
-  --host "$host" \
-  --port "$port" \
-  --api-key "$api_key" \
-  --model "$model" \
-  --max-num-seqs "$max_num_seqs"
+if [[ -n "${LLM_API_KEY:-}" ]]; then
+  api_key="$LLM_API_KEY"
+elif [[ -r "$root_dir/config/api-key" ]]; then
+  api_key="$(tr -d '\r\n' < "$root_dir/config/api-key")"
+else
+  echo 'API key not found: provide config/api-key or LLM_API_KEY.' >&2
+  exit 1
+fi
+[[ -n "$api_key" ]] || { echo 'API key is empty.' >&2; exit 1; }
+export MLX_VLM_SERVER_API_KEY="$api_key"
+printf 'API: http://%s:%s/v1 · model stays loaded until the server stops.\n' "$host" "$port"
+exec /usr/bin/caffeinate -i "$tool" --model "$snapshot" \
+  --host "$host" --port "$port" --max-num-seqs 1 \
+  --max-tokens "$max_tokens" --prefill-step-size "$prefill_step_size"

@@ -1,8 +1,10 @@
-#!/bin/zsh
-
+#!/usr/bin/env bash
+# Terminal chat; keeps weights loaded until /exit. Usage: ./chat-qwen.sh [qwen38|qwen35]
+set -euo pipefail
 root_dir="$(cd "$(dirname "$0")" && pwd)"
-export HF_HOME="${HF_HOME:-$root_dir/models/huggingface}"
-model="${LLM_MODEL:-mlx-community/Qwen3.5-122B-A10B-4bit}"
-
-exec "$HOME/.local/bin/mlx_vlm.chat" \
-  --model "$model"
+source "$root_dir/scripts/model-runtime.sh"
+[[ $# -le 1 ]] || { echo 'Usage: ./chat-qwen.sh [MODEL]' >&2; exit 2; }
+prepare_model "${1:-qwen38}" chat 256
+exec /usr/bin/caffeinate -i "$tool" --model "$snapshot" \
+  --max-tokens "$max_tokens" --temperature 0.7 --thinking-mode disabled \
+  --prefill-step-size "$prefill_step_size"

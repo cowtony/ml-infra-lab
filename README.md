@@ -1,336 +1,217 @@
 # 本地 MLX 推理实验室
 
-这个项目使用 Apple MLX 在 Apple Silicon Mac 上运行本地模型。
+**下载 = 文件留在磁盘；加载 = 模型常驻内存；请求 = 通过 HTTP 使用已有模型。**
+根目录脚本是操作入口，`scripts/` 是共用配置和校验；下载和加载在 M5Max 上执行。
+本项目直接使用 `mlx_vlm.server` 提供兼容 OpenAI Chat Completions 的 API，不手写推理服务器。
 
-**先看 [MODELS.md](MODELS.md)**：新模型用 `qwen38`，原模型用 `qwen35`。
-在远端 `/Users/cowtony/code/ml-infra-lab` 中运行 `./model.sh list` 查看缓存，
-运行 `./model.sh test qwen38` 做一次短测。新入口只读已有权重，不自动下载。
+## MLX 是什么
 
-下面保留原有 `Qwen3.5-122B-A10B-4bit` 的安装与 API 使用说明；
-旧脚本仍默认使用原模型。
+| 名字 | 角色 |
+|---|---|
+| **MLX** | Apple 开源的机器学习计算框架，负责在 Apple Silicon 的 CPU/GPU 上计算；不是模型。 |
+| **mlx-vlm** | 基于 MLX 的社区推理工具包，负责运行语言和视觉语言模型。 |
+| **mlx_vlm.server** | mlx-vlm 提供的现成服务命令：加载模型、保持常驻、接收 HTTP 请求。 |
+| **Qwen** | 实际的模型和权重；由服务命令加载，用 MLX 执行计算。 |
 
-## 目录结构
+## 根目录脚本
 
-```text
-~/code/ml-infra-lab/
-├── README.md
-├── chat-qwen.sh
-└── models/
-    └── huggingface/
-```
-
-- `chat-qwen.sh`：启动命令行聊天。
-- `models/huggingface`：模型权重和 Hugging Face 缓存。
-- MLX、Python 和 uv 安装在 `~/.local`。
-
-## 1. 安装 uv
-
-当前系统已安装 Xcode 27.0，并已接受许可协议；系统自带 Python 3.9.6 和 Apple Clang 21.0.0 均可正常使用。为了避免修改系统 Python，并为 MLX 使用独立、可复现的 Python 3.12 环境，这里仍使用 uv：
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-~/.local/bin/uv python install 3.12
-```
-
-检查安装：
-
-```bash
-~/.local/bin/uv --version
-~/.local/bin/uv python list --only-installed
-```
-
-## 2. 安装 MLX 推理工具
-
-`mlx-vlm` 用于在 Apple Silicon 上运行支持文本和图片输入的 MLX 模型：
-
-```bash
-~/.local/bin/uv tool install --python 3.12 mlx-vlm
-```
-
-检查安装：
-
-```bash
-~/.local/bin/uv tool list
-```
-
-安装后提供以下命令：
-
-```text
-mlx_vlm.generate  单次生成
-mlx_vlm.chat      命令行聊天
-mlx_vlm.server    本地 API 服务
-```
-
-## 3. 指定可见的模型目录
-
-Hugging Face 默认将模型放在隐藏目录 `~/.cache/huggingface`。这里通过 `HF_HOME` 将模型放到 workspace：
-
-```bash
-export HF_HOME="$HOME/ml-infra-lab/models/huggingface"
-```
-
-只对当前 Terminal 生效。每次运行模型前都需要设置，或者使用项目中的启动脚本。
-
-## 4. 下载模型并执行首次推理
-
-下面一条命令会自动下载模型；下载完成后加载模型并生成回答：
-
-```bash
-export HF_HOME="$HOME/ml-infra-lab/models/huggingface"
-
-~/.local/bin/mlx_vlm.generate \
-  --model mlx-community/Qwen3.5-122B-A10B-4bit \
-  --max-tokens 128 \
-  --temperature 0.0 \
-  --prompt "请用三句话解释什么是 ML Infra，并说明本地部署大模型的价值。"
-```
-
-参数说明：
-
-- `--model`：Hugging Face 模型仓库名称。
-- `--max-tokens`：最多生成多少个新 Token。
-- `--temperature 0.0`：降低随机性，使输出更稳定。
-- `--prompt`：发送给模型的问题。
-
-第一次运行会下载约 70–80GB 文件。再次运行时会直接复用本地缓存，不会重复下载。
-
-如果下载被中断，重新运行同一条命令即可断点续传。
-
-## 5. 启动命令行聊天
-
-直接运行：
-
-```bash
-cd ~/code/ml-infra-lab
-./chat-qwen.sh
-```
-
-脚本实际执行的是：
-
-```bash
-export HF_HOME="$HOME/ml-infra-lab/models/huggingface"
-
-~/.local/bin/mlx_vlm.chat \
-  --model mlx-community/Qwen3.5-122B-A10B-4bit
-```
-
-按 `Ctrl+C` 退出聊天并释放模型占用的内存。
-
-## 6. 查看下载和资源占用
-
-查看模型目录大小：
-
-```bash
-du -sh ~/code/ml-infra-lab/models/huggingface
-```
-
-每 5 秒刷新一次：
-
-```bash
-while true; do
-  clear
-  date
-  du -sh ~/code/ml-infra-lab/models/huggingface
-  sleep 5
-done
-```
-
-检查模型进程：
-
-```bash
-pgrep -fal mlx_vlm
-```
-
-查看模型进程的 CPU 和内存：
-
-```bash
-ps -axo pid,%cpu,%mem,rss,etime,command | grep '[m]lx_vlm'
-```
-
-查看系统内存压力：
-
-```bash
-memory_pressure
-```
-
-也可以使用 macOS 活动监视器观察 `python3.12`、内存压力、Swap 和 GPU 历史记录。
-
-## 核心原理
-
-下载命令看起来很简单，是因为 `mlx-vlm` 会自动完成以下工作：
-
-1. 根据模型名称连接 Hugging Face。
-2. 下载配置、Tokenizer 和分片权重。
-3. 将文件缓存在 `HF_HOME`。
-4. 使用 MLX 将量化权重加载到统一内存。
-5. 在 Apple GPU 上执行推理。
-
-当前运行的只是本地模型推理程序，不是 Agent。要让模型自动读写文件或执行命令，还需要在模型外部接入 Agent 框架和工具权限。
-
-## 7. 启动局域网 API 服务
-
-API 服务会将模型常驻在统一内存中，避免每次请求都重新加载约 65GB 权重。
-
-```bash
-cd ~/code/ml-infra-lab
-./start-server.sh
-```
-
-启动脚本通过环境变量与具体模型解耦：
-
-| 环境变量 | 默认值 | 用途 |
+| 脚本 | 做什么 | 用法 |
 |---|---|---|
-| `LLM_MODEL` | `mlx-community/Qwen3.5-122B-A10B-4bit` | MLX 模型目录或 Hugging Face 仓库名 |
-| `LLM_HOST` | `0.0.0.0` | 服务监听地址 |
-| `LLM_PORT` | `8080` | 服务端口 |
-| `LLM_MAX_NUM_SEQS` | `2` | 最大并发解码序列数 |
-| `HF_HOME` | `~/code/ml-infra-lab/models/huggingface` | 模型缓存位置 |
-| `LLM_API_BASE` | `http://127.0.0.1:8080` | 客户端调用地址 |
+| `download-model.sh` | 调用 `hf download`，只下载文件 | `./download-model.sh OWNER/MODEL` |
+| `start-server.sh` | 加载一次，持续提供 HTTP API | `./start-server.sh qwen38` |
+| `call-api.sh` | 发一次文本请求，不加载权重 | `./call-api.sh qwen38 "你好"` |
+| `analyze-image.sh` | 发图片理解请求，不生成图片/视频 | `./analyze-image.sh qwen38 picture.png "图中是什么？"` |
+| `run-agent.sh` | 调用模型和工作区文件工具，不另加载模型 | `./run-agent.sh qwen38 "列出工作区文件"` |
+| `chat-qwen.sh` | 在终端聊天，不启动 HTTP 服务 | `./chat-qwen.sh qwen38` |
+| `generate-video.sh` | 使用 Wan 5B 生成短视频，结束后释放模型 | `./generate-video.sh "An orange cat blinking in sunlight"` |
+| `model.sh` | 查询缓存、路径和单次测试；兼容旧入口 | `./model.sh list` / `./model.sh test qwen38` |
 
-例如切换成另一个兼容 MLX 的模型：
+文本和图片理解入口默认 `qwen38`，可传入 `qwen35` 或 `qwen38-27b`；视频入口固定使用 Wan 2.2 5B。
+下载命令用仓库 ID，不用别名。
+`qwen38` 是 Flash-Next 4-bit，`qwen35` 是 122B-A10B 4-bit。
+`qwen38-27b` 是已下载的 Qwen3.8-27B 8-bit，权重约 29.5 GB，适合先测试服务调用。
+`call-api.sh`、图片识别和 Agent 应选择与服务相同的模型。
+
+## 调用结构
+
+箭头从使用者指向依赖；实线是调用，虚线是读取配置或磁盘文件。省略返回值和日志。
+
+### 脚本与 Qwen 服务
+
+```mermaid
+%%{init: {"theme": "neutral", "flowchart": {"curve": "basis", "nodeSpacing": 22, "rankSpacing": 36}}}%%
+flowchart TB
+    START(["start-server.sh"]) -. 准备 .-> RT["scripts/model-runtime.sh<br/>缓存校验 · 防重复加载"]
+    CHAT(["chat-qwen.sh"]) -. 准备 .-> RT
+    UTIL(["model.sh"]) --> RT
+    CALL(["call-api.sh"]) --> HTTP
+    IMAGE(["analyze-image.sh"]) --> HTTP["http-request.sh<br/>scripts/ · JSON + curl"]
+    AGENT(["run-agent.sh"]) --> LOOP["agent/agent.py<br/>请求模型 → 执行工具<br/>→ 回传结果，继续请求"]
+
+    RT -. source .-> CONFIG["model-config.sh<br/>scripts/ · 别名与固定版本"]
+    RT --> CHECK["check-model.py<br/>只读文件头，不加载权重"]
+    CALL -.-> CONFIG
+    IMAGE -.-> CONFIG
+    AGENT -.-> CONFIG
+    subgraph PACKAGE["mlx-vlm · 现成工具"]
+        API["<b>mlx_vlm.server</b><br/>HTTP 模型服务<br/>加载一次 · 常驻内存<br/>127.0.0.1:8080/v1"]
+        CLI["mlx_vlm.chat / generate<br/>交互聊天 / 单次测试"]
+    end
+    START -->|exec 启动服务| API
+    CHAT --> CLI
+    UTIL -->|test| CLI
+    HTTP -->|HTTP 请求| API
+    LOOP -->|HTTP 请求| API
+    LOOP -->|执行工具| TOOLS["列目录 / 读写文本<br/>字数统计"]
+    TOOLS --> SPACE[("agent-workspace/<br/>Agent 所在机器的工作区")]
+    API -->|加载一个模型| QWEN["选择一个 Qwen 模型<br/>3.8-27B 8-bit / Flash-Next 4-bit<br/>3.5-122B-A10B 4-bit"]
+    CLI -->|加载一个模型| QWEN
+    API -->|计算依赖| MLX["MLX · Apple 计算框架<br/>Apple Silicon · CPU/GPU"]
+    CLI -->|计算依赖| MLX
+    QWEN -. 权重 .-> CACHE[("models/huggingface/hub/<br/>磁盘缓存")]
+
+    classDef entry fill:#eaf2fb,stroke:#668aac,color:#203b56;
+    classDef code fill:#fff4dc,stroke:#b99554,color:#514021;
+    classDef engine fill:#e8f5ee,stroke:#65967b,color:#214c35;
+    classDef server fill:#d4eddf,stroke:#26764d,stroke-width:3px,color:#16432b,font-size:18px;
+    classDef model fill:#fcece3,stroke:#bc8866,color:#563824;
+    classDef data fill:#f1f3f5,stroke:#8e9ba8,color:#34414d;
+    class START,CHAT,UTIL,CALL,IMAGE,AGENT entry;
+    class RT,CONFIG,CHECK,HTTP,LOOP,TOOLS code;
+    class CLI,MLX engine;
+    class API server;
+    class QWEN model;
+    class SPACE,CACHE data;
+```
+
+**绿色粗边框的 `mlx_vlm.server` 才是真正的模型服务**，`start-server.sh` 只是启动它的脚本。
+`call-api.sh` 和 Agent 只使用服务，不加载模型；Agent 的文件工具由 Python 执行，不是模型直接操作文件。
+
+### 下载与视频生成
+
+```mermaid
+%%{init: {"theme": "neutral", "flowchart": {"curve": "basis", "nodeSpacing": 24, "rankSpacing": 34}}}%%
+flowchart TB
+    QUEUE["download-queue.sh<br/>scripts/ · 批量下载与重试"] --> DOWNLOAD(["download-model.sh"])
+    DOWNLOAD --> HF["hf download<br/>Hugging Face CLI<br/>只保存，不运行模型"]
+    HF -->|保存文件| CACHE[("models/huggingface/hub/<br/>权重 + Tokenizer")]
+    CACHE --- STOCK["已下载，尚未接入启动入口<br/>Qwen3-Coder-Next 4-bit<br/>LTX-2.3 Q4 + Gemma"]
+
+    VIDEO(["generate-video.sh"]) --> ENGINE["mlx_video<br/>models.wan_2.generate<br/>独立 Python 环境"]
+    ENGINE -. 读取已有文件 .-> CACHE
+    ENGINE -->|执行流水线| T5["UMT5-XXL 文本编码器<br/>提示词 → 文本条件<br/>编码后释放"]
+    T5 -->|文本条件| WAN["Wan2.2 TI2V-5B<br/>MLX 8-bit · 扩散去噪"]
+    WAN -->|latent| VAE["Wan2.2 VAE<br/>latent → 图像帧"]
+    VAE --> MP4[("MP4 视频<br/>默认 models/outputs/")]
+
+    classDef entry fill:#eaf2fb,stroke:#668aac,color:#203b56;
+    classDef code fill:#fff4dc,stroke:#b99554,color:#514021;
+    classDef engine fill:#e8f5ee,stroke:#65967b,color:#214c35;
+    classDef model fill:#fcece3,stroke:#bc8866,color:#563824;
+    classDef data fill:#f1f3f5,stroke:#8e9ba8,color:#34414d;
+    class DOWNLOAD,VIDEO entry;
+    class QUEUE code;
+    class HF,ENGINE engine;
+    class T5,WAN,VAE model;
+    class CACHE,STOCK,MP4 data;
+```
+
+视频图下半部分表示生成时的数据流；“文件已下载”不等于“模型已加载”，视频生成也不经过 Qwen API。
+
+## 接入自己的 App
+
+业务后端直接调用 `POST /v1/chat/completions`；普通总结、分类、问答不需要 Agent。
+把 HTTP 请求封装在业务后端的一个客户端里，用三项配置选择提供商：
 
 ```bash
-LLM_MODEL="mlx-community/其他模型" ./start-server.sh
+LLM_API_BASE=http://127.0.0.1:8080/v1
+LLM_MODEL=模型服务返回的模型名或本地snapshot路径
+LLM_API_KEY=服务密钥
 ```
 
-服务端和客户端应使用相同的 `LLM_MODEL`。修改模型后需要重启服务；Spring Boot 只依赖 OpenAI 兼容接口，不需要修改业务调用协议。
+以后更换付费 LLM API，先改这三项并验证生成参数、工具调用和图片格式的兼容性。
+业务代码不依赖 MLX 或本地权重；密钥只留在后端，不发给前端。
+`localhost` 只指调用方所在的机器：App 在另一台机器或容器中时，需要网络地址或 SSH 隧道。
+默认不开放公网端口。先打通一个简单请求，再考虑队列、限流和监控，不必先做网关。
 
-服务地址：
+### 局域网测试小模型
 
-```text
-本机：http://127.0.0.1:8080
-局域网：http://Mus-MacBook-Pro.local:8080
-备用局域网地址：http://192.168.86.200:8080
-```
-
-局域网 IP 可能由路由器重新分配，因此客户端优先使用 `Mus-MacBook-Pro.local`，或者在路由器中为 MacBook Pro 设置 DHCP 地址保留。
-
-服务使用 OpenAI 兼容接口：
-
-```text
-POST /v1/chat/completions
-GET  /health
-GET  /v1/metrics
-```
-
-API Key 位于 `config/api-key`，文件权限为 `600`，并已被 `.gitignore` 排除。不要将其提交到 Git 或写进业务代码。
-
-本机测试文本请求：
+M5Max 上启动：`LLM_HOST=0.0.0.0 ./start-server.sh qwen38-27b`。
+另一台机器访问 `http://Mus-MacBook-Pro.local:8080/v1`，所有请求都要带
+`Authorization: Bearer $LLM_API_KEY`；密钥在 M5Max 的 `config/api-key`。
+用 `GET /health` 的 `loaded_model` 查询当前模型 ID，不要从缓存列表中随意选择另一个模型。
+另一台机器上可先通过 SSH 安全读取现有密钥（不在终端显示），再调用：
 
 ```bash
-./call-api.sh "只回答：API 正常"
+export LLM_API_KEY="$(ssh cowtony@192.168.86.158 'cat /Users/cowtony/code/ml-infra-lab/config/api-key')"
+BASE=http://192.168.86.158:8080
+MODEL=$(curl -fsS -H "Authorization: Bearer $LLM_API_KEY" "$BASE/health" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["loaded_model"])')
+curl --fail-with-body --max-time 120 "$BASE/v1/chat/completions" \
+  -H "Authorization: Bearer $LLM_API_KEY" -H "Content-Type: application/json" \
+  --data "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"你好\"}],\"max_tokens\":128}"
 ```
 
-图片识别脚本现在也调用常驻 API，不会重复加载模型：
+如果该机器尚无 SSH 权限，先自行设置 `LLM_API_KEY`，其余 HTTP 调用不依赖 SSH。
+不要填写另一台机器自己的 localhost，也不要在路由器上开放此 API 端口。
+
+## 最小流程
+
+连接远端并进入仓库，公网时把 SSH 别名换成 `M5Max_public`：
 
 ```bash
-./analyze-image.sh ~/Desktop/test.png "识别图片中的文字并总结内容。"
+ssh M5Max_local
+cd /Users/cowtony/code/ml-infra-lab
 ```
 
-按 `Ctrl+C` 停止 API 服务并释放模型内存。
-
-### 从 Mac mini 测试
-
-安全地把 `config/api-key` 中的值复制到 Mac mini 的环境变量，然后执行：
+1. **下载到磁盘**，已下载的不用重复下：
 
 ```bash
-export LLM_API_KEY="复制得到的 API Key"
-
-curl --fail-with-body \
-  http://Mus-MacBook-Pro.local:8080/v1/chat/completions \
-  -H "Authorization: Bearer $LLM_API_KEY" \
-  -H "Content-Type: application/json" \
-  --data '{
-    "model": "mlx-community/Qwen3.5-122B-A10B-4bit",
-    "messages": [
-      {"role": "user", "content": "请用一句话说明服务是否正常。"}
-    ],
-    "max_tokens": 128
-  }'
+./download-model.sh mlx-community/Qwen3.8-Flash-Next-4bit
+# 加 --revision COMMIT 可固定版本；不加则下载仓库 main。
 ```
 
-### Spring Boot 调用示例
-
-不要把密钥直接写入 `application.yml`，通过 Mac mini 的环境变量提供：
+2. **加载并常驻**，等待 `Application startup complete`：
 
 ```bash
-export LLM_API_BASE="http://Mus-MacBook-Pro.local:8080"
-export LLM_API_KEY="复制得到的 API Key"
-export LLM_MODEL="mlx-community/Qwen3.5-122B-A10B-4bit"
+./start-server.sh qwen38
 ```
 
-`application.yml`：
-
-```yaml
-llm:
-  api-base: ${LLM_API_BASE}
-  api-key: ${LLM_API_KEY}
-  model: ${LLM_MODEL}
-```
-
-使用 Spring `RestClient` 调用 OpenAI 兼容接口：
-
-```java
-RestClient client = RestClient.builder()
-    .baseUrl(llmApiBase)
-    .defaultHeader("Authorization", "Bearer " + llmApiKey)
-    .build();
-
-Map<String, Object> request = Map.of(
-    "model", llmModel,
-    "messages", List.of(
-        Map.of("role", "user", "content", "分析本月的记账数据并总结异常支出。")
-    ),
-    "max_tokens", 512
-);
-
-String response = client.post()
-    .uri("/v1/chat/completions")
-    .contentType(MediaType.APPLICATION_JSON)
-    .body(request)
-    .retrieve()
-    .body(String.class);
-```
-
-当前 macOS 防火墙处于关闭状态。API 已通过 Bearer Token 保护，但服务运行时仍应只连接可信局域网，不要在公共 Wi-Fi 上启动，也不要在路由器上配置端口转发。
-
-## 8. 本机最小 Agent
-
-这个 Agent 与记账软件无关，只是与它共享同一个模型服务：
-
-```text
-本机 Agent ─── localhost:8080 ──┐
-                                ├── Qwen MLX 服务
-Mac mini 记账服务 ── 局域网 ────┘
-```
-
-确保 API 服务正在运行，然后启动交互式 Agent：
+3. 在远端另一个终端进入同一目录，**反复请求**：
 
 ```bash
-cd ~/code/ml-infra-lab
-./run-agent.sh
+./call-api.sh qwen38 "你好"
+./call-api.sh qwen38 "解释一下 KV cache"
 ```
 
-也可以直接执行一次任务：
+请求完成不卸载模型。前台服务用 `Ctrl+C` 停止；切换模型前先停旧服务。
+终端聊天用 `/exit` 退出；`model.sh test` 生成一次后退出，不能替代常驻服务。
 
-```bash
-./run-agent.sh "创建 notes.txt，写入三条学习 ML Infra 的建议，然后读取并检查内容。"
-```
+## 怎么读和改
 
-Agent 代码位于 `agent/agent.py`，默认只能访问 `agent-workspace`。第一版提供以下工具：
+先读根目录脚本的用途、参数和 `exec` 调用，再跟进对应实现：
 
-- `list_files`：列出工作区文件。
-- `read_file`：读取不超过 100KB 的 UTF-8 文本文件。
-- `write_file`：在工作区内创建或覆盖文本文件。
-- `run_safe_command`：只允许 `pwd`、`list` 和 `word_count` 三种预定义操作。
+- `scripts/model-config.sh`：别名、仓库 ID、revision、缓存路径；新增兼容模型只在这里登记别名列表和 `case` 分支。
+- `start-server.sh` / `chat-qwen.sh`：直接展示模型启动命令；共用 `scripts/model-runtime.sh` 的启动前检查。
+- `scripts/check-model.py`：只校验本地权重文件，不导入 MLX。
+- `scripts/http-request.sh`：构造 JSON、附上 API Key、用 `curl` 发 HTTP；文本和图片共用。
+- `agent/agent.py`：模型返回工具调用后，执行受限工作区操作，再把结果发回模型。
 
-路径在执行前会解析并校验，`../` 和符号链接不能越出 `agent-workspace`。当前版本不支持删除文件、任意 Shell、访问用户主目录或访问网络凭据。
+脚本里的 `$1` 是第一个参数；`${变量:-默认值}` 是默认值；`export` 把设置传给子进程；
+`source` 读取共用配置，不加载模型；`exec` 交给实际程序运行，不额外保留包装进程。
 
-可通过环境变量切换模型服务或 Agent 工作区：
+`hf` 是 `huggingface_hub` 的 Python CLI，位于 `~/.local/share/uv/tools/mlx-vlm/bin/hf`。
+下载脚本默认禁用 Xet、使用一个线程；重复执行复用缓存，不启动推理。
+下载成功不代表能加载：新增模型还需兼容对应推理后端；当前加载入口登记的是三款 Qwen。
 
-```bash
-LLM_API_BASE="http://127.0.0.1:8080" \
-LLM_MODEL="mlx-community/Qwen3.5-122B-A10B-4bit" \
-AGENT_WORKSPACE="$HOME/ml-infra-lab/agent-workspace" \
-./run-agent.sh
-```
+缓存在远端 `models/huggingface/hub/`；`HF_HOME` 可改路径。API 默认 `127.0.0.1:8080`、
+并发 1，密钥在 `config/api-key` 或 `LLM_API_KEY`；`LLM_MAX_TOKENS` 可调整输出上限。
+文本、图片和 Agent 客户端支持 `LLM_API_BASE`、`LLM_MODEL`、`LLM_API_KEY`，无需本地权重。
+Agent 默认仅操作 `agent-workspace/`。模型、密钥和 Agent 工作区均被 Git 忽略。
+
+保持开盖、接电，不要重复加载大模型；`caffeinate -i` 只防空闲睡眠。
+视频环境独立位于 `models/venvs/mlx-video/`，不改 Qwen 环境。
+视频 demo 默认 512×320、49 帧（约 2 秒）、20 步，输出到 `models/outputs/wan22-demo.mp4`；
+可用 `VIDEO_FRAMES=33 VIDEO_STEPS=10 ./generate-video.sh "prompt"` 调整，不要与大模型服务同时运行。
+M5Max 已实测猫咪 demo：20 步去噪约 23 秒，完整生成约 39 秒；这是低分辨率短片，不是长视频性能基准。
+验证脚本可运行 `python3 -m unittest discover -s tests -v`，测试使用模拟工具，不下载或加载模型。

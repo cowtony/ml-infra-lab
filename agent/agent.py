@@ -12,6 +12,8 @@ WORKSPACE = Path(
     os.environ.get("AGENT_WORKSPACE", PROJECT_ROOT / "agent-workspace")
 ).expanduser().resolve()
 API_BASE = os.environ.get("LLM_API_BASE", "http://127.0.0.1:8080").rstrip("/")
+if not API_BASE.endswith("/v1"):
+    API_BASE += "/v1"
 MODEL = os.environ.get(
     "LLM_MODEL", "mlx-community/Qwen3.5-122B-A10B-4bit"
 )
@@ -169,17 +171,20 @@ def execute_tool(name: str, arguments: dict) -> str:
 
 
 def request_model(messages: list[dict]) -> dict:
-    api_key = API_KEY_FILE.read_text(encoding="utf-8").strip()
+    api_key = os.environ.get("LLM_API_KEY") or API_KEY_FILE.read_text(encoding="utf-8").strip()
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1024"))
+    if not api_key or max_tokens <= 0:
+        raise ValueError("需要有效的 API Key 和正数 LLM_MAX_TOKENS")
     payload = {
         "model": MODEL,
         "messages": messages,
         "tools": TOOLS,
         "tool_choice": "auto",
         "temperature": 0.2,
-        "max_tokens": 1024,
+        "max_tokens": max_tokens,
     }
     request = urllib.request.Request(
-        f"{API_BASE}/v1/chat/completions",
+        f"{API_BASE}/chat/completions",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -187,7 +192,9 @@ def request_model(messages: list[dict]) -> dict:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=600) as response:
+        with urllib.request.urlopen(
+            request, timeout=float(os.environ.get("LLM_REQUEST_TIMEOUT", "600"))
+        ) as response:
             return json.load(response)["choices"][0]["message"]
     except urllib.error.HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
